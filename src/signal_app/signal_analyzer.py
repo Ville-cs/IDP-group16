@@ -15,7 +15,7 @@ from scipy.ndimage import uniform_filter1d
 from scipy.signal import find_peaks
 
 from scipy import sparse
-from scipy.sparse.linalg import spsolve
+from scipy.linalg import solveh_banded
 
 from signal_app.signal_converter import SOURCE_SAMPLE_RATE, sample_rate_from_path
 
@@ -50,26 +50,35 @@ In the Algorithm, the curve and weights are updated in turn. Fit the curve -> up
 
 :param signal: the signal (y).
 :param smoothness: how stiff the baseline is (lambda); larger is smoother.
-:param asymmetry: weight of points above the baseline (p), 0.001-0.1 for positive peaks.
-:param iterations: number of rounds; the paper states 5-10 enough.
+:param asymmetry: weight of points above the baseline (p)
+:param iterations: number of rounds; the paper states 5-10 enough (page 5).
 :return: the baseline (z), same length as `signal`.
 
 """
 def asymmetric_least_squares_baseline(
-        y: np.ndarray,
-        lam: float,
-        p: float,
-        n_iter: int = 10,
+        signal: np.ndarray,
+        smoothness: float,
+        asymmetry: float,
+        iterations: int = 10,
 ) -> np.ndarray:
 
-    m = len(y)  # number of samples
-    D = sparse.diags([1, -2, 1], [0, 1, 2], shape=(m - 2, m))
-    w = np.ones(m)
-    for i in range(n_iter):
-        W = sparse.diags(w)
-        z = spsolve(W + lam * D.T @ D, w * y)
-        w = p * (y > z) + (1 - p) * (y < z)
-    return z
+    n_samples = len(signal)  # m
+    second_difference = sparse.diags([1.0, -2.0, 1.0], [0, 1, 2], shape=(n_samples - 2, n_samples))  # D
+    weights = np.ones(n_samples)  # w
+    for i in range(iterations):
+        weight_matrix = sparse.diags(weights)  # W
+        matrix = weight_matrix + smoothness * second_difference.T @ second_difference  # W + lambda D'D, line 8 in formula
+
+        # old code was very inefficient so this takes only the main diagonal and two diagonals next to it which are non zeroes
+        # this way we dont need the whole matrix and save a lot of memory
+        bands = np.zeros((3, n_samples))
+        bands[0, 2:] = matrix.diagonal(2) # second diagonal
+        bands[1, 1:] = matrix.diagonal(1) # first diagonal
+        bands[2, :] = matrix.diagonal(0) # main diagonal
+
+        baseline = solveh_banded(bands, weights * signal)  # line 9
+        weights = asymmetry * (signal > baseline) + (1 - asymmetry) * (signal < baseline) # line 10
+    return baseline
 
 
 class SignalAnalyzer:
@@ -95,8 +104,8 @@ class SignalAnalyzer:
     PEAK_REFERENCE_PERCENTILE = 95  # the reference size is this percentile of the sizes of all candidate peaks
 
     # Baseline removal parameters
-    BASELINE_ASYMMETRY = 0.01
-    BASELINE_METHOD = "als" # parameter to define which baseline method to use
+    BASELINE_ASYMMETRY = 0.05
+    BASELINE_METHOD = "als" # parameter to define which baseline method to use, "als" = ALS
 
     def __init__(self):
         self.signal_path = None
@@ -164,6 +173,7 @@ class SignalAnalyzer:
             padded = np.full(n_blocks * block, np.nan)
             padded[: len(y)] = y
             baseline = np.repeat(np.nanmedian(padded.reshape(n_blocks, block), axis=1), block)[: len(y)]
+        #logger.debug("Median of signal - baseline: %.1f", np.median(y - baseline)) useful log to see median of signal to optimize p value.
 
         sizes = np.minimum(properties["prominences"], smoothed[peaks] - baseline[peaks])
         peaks, sizes = peaks[sizes >= self.PEAK_MIN_SIZE], sizes[sizes >= self.PEAK_MIN_SIZE]
