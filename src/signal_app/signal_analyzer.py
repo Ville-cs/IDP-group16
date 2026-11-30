@@ -14,6 +14,9 @@ from PySide6.QtCore import Signal
 from scipy.ndimage import uniform_filter1d
 from scipy.signal import find_peaks
 
+from scipy import sparse
+from scipy.linalg import solveh_banded
+
 from signal_app.signal_converter import SOURCE_SAMPLE_RATE, sample_rate_from_path
 
 logger = logging.getLogger(__name__)
@@ -34,6 +37,48 @@ def expected_peaks_from_name(path: Path) -> int | None:
     resuctions = re.search(r"(\d+)_times_resuction", path.stem, re.IGNORECASE)
     passes = 1 + (int(resuctions.group(1)) if resuctions else 0)
     return EXPECTED_PEAKS_PER_ML * int(volume.group(1)) * passes
+
+"""
+Baseline removal formulas and code based on: Baseline Correction with Asymmetric Least Squares
+Smoothing (Eilers & Boelens 2005). AsLS pages 3-5
+
+Estimating the basaline of signal with asymmetric least squares (AsLS)
+
+Baseline is a smooth curve that acts as a basis to the signal. Points above the curve gets a small weight 'p' (as in peak)
+and peaks below it gets smaller value '1-p'. The curve aims to follow the bottom of the signal and the peaks wont pull it up.
+In the Algorithm, the curve and weights are updated in turn. Fit the curve -> update the weights -> repeat
+
+:param signal: the signal (y).
+:param smoothness: how stiff the baseline is (lambda); larger is smoother.
+:param asymmetry: weight of points above the baseline (p)
+:param iterations: number of rounds; the paper states 5-10 enough (page 5).
+:return: the baseline (z), same length as `signal`.
+
+"""
+def asymmetric_least_squares_baseline(
+        signal: np.ndarray,
+        smoothness: float,
+        asymmetry: float,
+        iterations: int = 10,
+) -> np.ndarray:
+
+    n_samples = len(signal)  # m
+    second_difference = sparse.diags([1.0, -2.0, 1.0], [0, 1, 2], shape=(n_samples - 2, n_samples))  # D
+    weights = np.ones(n_samples)  # w
+    for i in range(iterations):
+        weight_matrix = sparse.diags(weights)  # W
+        matrix = weight_matrix + smoothness * second_difference.T @ second_difference  # W + lambda D'D, line 8 in formula
+
+        # old code was very inefficient so this takes only the main diagonal and two diagonals next to it which are non zeroes
+        # this way we dont need the whole matrix and save a lot of memory
+        bands = np.zeros((3, n_samples))
+        bands[0, 2:] = matrix.diagonal(2) # second diagonal
+        bands[1, 1:] = matrix.diagonal(1) # first diagonal
+        bands[2, :] = matrix.diagonal(0) # main diagonal
+
+        baseline = solveh_banded(bands, weights * signal)  # line 9
+        weights = asymmetry * (signal > baseline) + (1 - asymmetry) * (signal < baseline) # line 10
+    return baseline
 
 
 class SignalAnalyzer:
@@ -57,6 +102,10 @@ class SignalAnalyzer:
     PEAK_MIN_SIZE = 20  # a peak's size is never allowed below this (ADC units), which is well above the noise
     PEAK_RELATIVE_SIZE = 0.075  # minimum peak size as a fraction of the recording's reference size
     PEAK_REFERENCE_PERCENTILE = 95  # the reference size is this percentile of the sizes of all candidate peaks
+
+    # Baseline removal parameters
+    BASELINE_ASYMMETRY = 0.05
+    BASELINE_METHOD = "als" # parameter to define which baseline method to use, "als" = ALS
 
     def __init__(self):
         self.signal_path = None
@@ -115,12 +164,16 @@ class SignalAnalyzer:
             wlen=round(self.PEAK_PROMINENCE_WINDOW_SECONDS * sample_rate) | 1,
         )
 
-        # Pad the signal with NaNs to a whole number of blocks, so it can be reshaped into one row per block.
-        block = max(1, round(self.BASELINE_SECONDS * sample_rate))
-        n_blocks = -(-len(y) // block)
-        padded = np.full(n_blocks * block, np.nan)
-        padded[: len(y)] = y
-        baseline = np.repeat(np.nanmedian(padded.reshape(n_blocks, block), axis=1), block)[: len(y)]
+        if self.BASELINE_METHOD == "als":
+            baseline = self.estimate_baseline(y, sample_rate)
+        else:
+            # Pad the signal with NaNs to a whole number of blocks, so it can be reshaped into one row per block.
+            block = max(1, round(self.BASELINE_SECONDS * sample_rate))
+            n_blocks = -(-len(y) // block)
+            padded = np.full(n_blocks * block, np.nan)
+            padded[: len(y)] = y
+            baseline = np.repeat(np.nanmedian(padded.reshape(n_blocks, block), axis=1), block)[: len(y)]
+        #logger.debug("Median of signal - baseline: %.1f", np.median(y - baseline)) useful log to see median of signal to optimize p value.
 
         sizes = np.minimum(properties["prominences"], smoothed[peaks] - baseline[peaks])
         peaks, sizes = peaks[sizes >= self.PEAK_MIN_SIZE], sizes[sizes >= self.PEAK_MIN_SIZE]
@@ -129,6 +182,14 @@ class SignalAnalyzer:
 
         limit = self.PEAK_RELATIVE_SIZE * np.percentile(sizes, self.PEAK_REFERENCE_PERCENTILE)
         return peaks[sizes >= limit]
+
+    def estimate_baseline(self, y: np.ndarray, sample_rate: float) -> np.ndarray:
+        """
+        Estimate the baseline of a whole recording with asymmetric least squares.
+        """
+        period_in_samples = self.BASELINE_SECONDS * sample_rate
+        lam = (period_in_samples / (2 * np.pi)) ** 4  #lambda
+        return asymmetric_least_squares_baseline(y, lam, self.BASELINE_ASYMMETRY)
 
     def _read_detection_signal(self, step: int) -> np.ndarray:
         """
