@@ -49,11 +49,31 @@ packaging and dependency management tool.
 ## Running the application
 
 If **uv** was used to create the virtual environment, the application can
-be run with command
+be run with command from the project directory.
 
 `uv run signal_app`
 
-from the project directory.
+A GUI window will appear. 
+
+Use **File -> Open** in File menu. After that, press the Start and the visualization of data will appeared.
+
+Here is some notes for visualization:
+
+Y-axis: the value of data which is draw by blue
+X-axis: time
+Peak value: marked by red
+Baseline: marked by green
+The total number of peak detected
+
+If you would like to stop the visualization, press the Stop button.
+
+## Fully Clear
+
+If you would like to full clear the virtual environment, please delete the folder .venv in the same parent folder
+of data or src folder by using the command
+```bash
+rm -rf .venv
+```
 
 ## File tree
 
@@ -105,24 +125,3 @@ from the project directory.
 - README.md
 
   This file.
-
-## Extending the template
-
-Tasks to solve the industrial problem by extending the template could include:
-
-- Investigate the suitability of [SciPy](https://scipy.org/) for signal processing tasks?
-
-  | Environment manager | Command        |
-  | ------------------- | -------------- |
-  | uv                  | `uv add scipy` |
-
-- Add code to open a saved signal file?
-- Add code read a saved signal file?
-  - Perhaps it is not necessary to read the whole file into memory at once..?
-    - windowing functions?
-    - memory mapping?
-- Edit **signal_analyzer.py** to do something useful
-- Extend the user interface to show positive detections?
-- Extend the application to count positive/false detections using a ground
-  truth file?
-- Switch **QtCharts** to something more capable?
