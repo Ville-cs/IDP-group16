@@ -128,6 +128,8 @@ class SignalAnalyzer:
         self.y_min = np.inf
         self.peak_samples = None  # Detected once per recording, see `_ensure_peaks`
         self.peak_values = None
+        self.baseline = None
+        self.baseline_step = 1
 
     def _set_signal_path(self, signal_path: Path):
         """
@@ -174,6 +176,7 @@ class SignalAnalyzer:
             padded[: len(y)] = y
             baseline = np.repeat(np.nanmedian(padded.reshape(n_blocks, block), axis=1), block)[: len(y)]
         #logger.debug("Median of signal - baseline: %.1f", np.median(y - baseline)) useful log to see median of signal to optimize p value.
+        self.baseline = baseline
 
         sizes = np.minimum(properties["prominences"], smoothed[peaks] - baseline[peaks])
         peaks, sizes = peaks[sizes >= self.PEAK_MIN_SIZE], sizes[sizes >= self.PEAK_MIN_SIZE]
@@ -182,6 +185,8 @@ class SignalAnalyzer:
 
         limit = self.PEAK_RELATIVE_SIZE * np.percentile(sizes, self.PEAK_REFERENCE_PERCENTILE)
         return peaks[sizes >= limit]
+
+
 
     def estimate_baseline(self, y: np.ndarray, sample_rate: float) -> np.ndarray:
         """
@@ -220,6 +225,7 @@ class SignalAnalyzer:
         if self.peak_samples is not None:
             return
         step = max(1, self.sample_rate // self.PEAK_DETECTION_SAMPLE_RATE)
+        self.baseline_step = step
         y = self._read_detection_signal(step)
         peaks = self.detect_peaks(y, self.sample_rate / step)
         self.peak_values = y[peaks]
@@ -239,10 +245,24 @@ class SignalAnalyzer:
         expected = expected_peaks_from_name(self.signal_path)
         if expected is not None:
             summary += f" (expected ~{expected})"
+
+        baseline_x, baseline_y = np.array([]), np.array([])
+        if self.baseline is not None:
+            first = max(0, start_x // self.baseline_step)
+            #keeping the baseline in bounds (window)
+            last = min(len(self.baseline), max(first, end_x // self.baseline_step))
+
+            # To save space and memory, draw every 5th point of baseline
+            indices = np.arange(first, last, 5)
+            baseline_x = indices * self.baseline_step / self.sample_rate
+            baseline_y = self.baseline[indices]
+
         set_peaks.emit(
             self.peak_samples[start:end] / self.sample_rate,
             self.peak_values[start:end].copy(),
             summary,
+            baseline_x,
+            baseline_y,
         )
 
     def _read_signal(self, chunk_size: int = 1) -> Iterator[np.ndarray]:

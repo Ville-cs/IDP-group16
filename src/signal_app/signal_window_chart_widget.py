@@ -26,6 +26,7 @@ class SignalWindowChartWidget(QWidget):
         # Keep linters happy by setting class fields in the __init__
         self.series: QLineSeries | None = None
         self.peak_series: QScatterSeries | None = None
+        self.baseline_series: QLineSeries | None = None
         self.axis_x: QValueAxis | None = None
         self.axis_y: QValueAxis | None = None
 
@@ -33,6 +34,7 @@ class SignalWindowChartWidget(QWidget):
         # self.chart.setAnimationOptions(QChart.AllAnimations)
         # self.chart.setAnimationDuration(50)
         self.add_series("Amplitude")
+        self.add_baseline_series("Baseline")
         self.add_peak_series("Peaks")
 
         self.chart_view = QChartView(self.chart)
@@ -45,10 +47,12 @@ class SignalWindowChartWidget(QWidget):
 
         self.setLayout(self.main_layout)
 
-    @Slot(np.ndarray, np.ndarray, str)
-    def set_peaks(self, x: np.ndarray, y: np.ndarray, summary: str):
+    @Slot(np.ndarray, np.ndarray, str, np.ndarray, np.ndarray)
+    def set_peaks(self, x: np.ndarray, y: np.ndarray, summary: str, baseline_x: np.ndarray, baseline_y: np.ndarray):
         # Fancy-indexed arrays own their data, but make sure they are float64 like in `replace_array`.
         self.peak_series.replaceNp(x.astype(np.float64), y.astype(np.float64))
+        # updating baseline
+        self.baseline_series.replaceNp(baseline_x.astype(np.float64), baseline_y.astype(np.float64))
         self.chart.setTitle(summary)
 
     @Slot(float, float)
@@ -75,6 +79,16 @@ class SignalWindowChartWidget(QWidget):
         self.axis_y.setTitleText("Amplitude")
         self.chart.addAxis(self.axis_y, Qt.AlignLeft)
         self.series.attachAxis(self.axis_y)
+
+    def add_baseline_series(self, name: str):
+        # Draw the green line for baseline
+        self.baseline_series = QLineSeries()
+        self.baseline_series.setName(name)
+        self.baseline_series.setColor(QColor(0, 170, 0))
+
+        self.chart.addSeries(self.baseline_series)
+        self.baseline_series.attachAxis(self.axis_x)
+        self.baseline_series.attachAxis(self.axis_y)
 
     def add_peak_series(self, name: str):
         # Draw the detected peaks as markers on top of the signal, sharing the signal's axes.
