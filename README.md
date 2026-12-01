@@ -55,14 +55,22 @@ be run with command from the project directory.
 
 A GUI window will appear. 
 
-Use **File -> Open** in File menu. After that, press the Start and the visualization of data will appeared.
+Use **File -> Open** in File menu. 
+
+Use **File -> Convert** in File menu. This function will help us reduce the loading time, especially for big files
+
+After that, press the Start and the visualization of data will appeared.
 
 Here is some notes for visualization:
 
 Y-axis: the value of data which is draw by blue
+
 X-axis: time
+
 Peak value: marked by red
+
 Baseline: marked by green
+
 The total number of peak detected
 
 If you would like to stop the visualization, press the Stop button.
